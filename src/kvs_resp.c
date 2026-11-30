@@ -1,4 +1,6 @@
 #include "kvs_resp.h"
+#include "kvs_slave.h"
+#include "kvs_coro.h"
 #include <fnmatch.h>
 #include <unistd.h>
 #include <errno.h>
@@ -281,24 +283,14 @@ static void prefix_cb(const char *ck, const char *value, void *arg) {
 // 组合键拆分用的临时缓冲上限(超长 key 的条目跳过, 不让栈爆炸)
 #define RESP_DUMP_KEYLEN 512
 
-// 默认写出器: 裸 write, 主从全量同步用
+// 默认写出器: 主从全量同步用(写 socket, 走协程版发送: 发送缓冲满时让出 CPU 等可写)
 int resp_dump_write_plain(int fd, const char *buf, int len) {
-	// 循环写处理 partial write: 全量同步一次写几百 MB 命令流,
-	// socket 发送缓冲可能满导致 write 只写一部分, 不循环写完会丢数据
+	// kvs_co_send 内部循环写处理 partial write: 全量同步一次写几百 MB 命令流,
+	// socket 发送缓冲可能满, 不循环写完会丢数据
 	// (从节点解析 RESP 流时因缺字节而整体错位, 表现为 field 丢失/value 错位)
-	int sent = 0;
-	while (sent < len) {
-		int n = (int)write(fd, buf + sent, len - sent);
-		if (n <= 0) {
-			// 写失败(连接断开/EAGAIN 等): 剩余数据无法送达, 中断
-			// (从节点侧会因流截断而识别为同步失败)
-			if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
-				continue;   // 可重试的信号中断/暂时不可写
-			}
-			break;
-		}
-		sent += n;
-	}
+	ssize_t n = kvs_co_send(fd, buf, (size_t)len, 0);
+	int sent = (n < 0) ? 0 : (int)n;
+
 	// 法医: 全量同步的写出被截断 = 从节点流里缺一段 -> 必然引发对端 -2 丢弃
 	if (sent < len) {
 		LOG_WARN("sync write truncated: %d/%d bytes to fd=%d (errno=%d)",

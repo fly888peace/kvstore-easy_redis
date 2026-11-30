@@ -1,6 +1,6 @@
 # kvstore-easy_redis 构建
 #
-# 当前阶段: 存储引擎 + 内存池 + 配置/日志 + RESP2 + 协程网络层 + io_uring/mmap 持久化
+# 当前阶段: 引擎 + 内存池 + RESP2 + 协程网络层 + io_uring/mmap 持久化 + 主从同步
 # 依赖: gcc、make、liburing-dev(持久化落盘)
 
 CC = gcc
@@ -9,7 +9,7 @@ CC = gcc
 FLAGS = -I ./src/ -luring -rdynamic
 
 SRCS = src/kvstore.c src/kvs_net.c src/kvs_coro.c src/kvs_resp.c \
-       src/kvs_disk.c src/kvs_aof.c src/kvs_rdb.c \
+       src/kvs_disk.c src/kvs_aof.c src/kvs_rdb.c src/kvs_slave.c \
        src/kvs_array.c src/kvs_rbtree.c src/kvs_hash.c src/kvs_skiptable.c \
        src/kvs_mempool.c src/kvs_crc.c src/kvs_config.c src/kvs_log.c
 

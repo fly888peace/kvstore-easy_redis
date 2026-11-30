@@ -14,6 +14,8 @@
 #include "kvs_mempool.h"
 #include "kvs_aof.h"
 #include "kvs_rdb.h"
+#include "kvs_slave.h"
+#include "kvs_rdma.h"
 #include "kvs_disk.h"
 #include "kvs_config.h"
 #include "kvs_log.h"

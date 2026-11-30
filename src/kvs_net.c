@@ -80,6 +80,26 @@ static void server_reader(void *arg) {
 			memcpy(req, buf, mlen);
 			req[mlen] = '\0';
 
+#if ENABLE_SLAVE
+			// 主节点侧识别从节点: 收到 RESP 报文 *1\r\n$4\r\nSYNC\r\n(14字节) 即切换为该连接做全量同步
+			// 必须放网络层: kvs_protocol 没有 fd, 全量推送需要 fd
+			if (mlen == 14 && memcmp(req, "*1\r\n$4\r\nSYNC\r\n", 14) == 0) {
+				kvs_slave_handle_sync(fd);   // 全量推送(阻塞只影响本协程)
+
+				// fd 生命周期自此移交 kvs_slave 模块: 全量完成后该 fd 是增量转发通道,
+				// 必须保持打开, 本协程只释放缓冲直接退出。
+				// !! 不能 close(fd) !! 否则 fd 号留在 slave_fds 里,
+				// 新客户端连接复用同一 fd 号后, propagate 把写命令回显给该客户端
+				// (曾实测: 写命令被当成响应发回了客户端)。
+				// 断开检测: propagate send 失败(EPIPE, remove 时 close) +
+				// slave fd 的 TCP keepalive(见 kvs_slave.c)兜住静默断连。
+				free(buf);
+				free(req);
+				free(response);
+				return;
+			}
+#endif
+
 			int slength = kvs_handler(req, mlen, response);
 			if (slength > 0) {
 				ssize_t sret = kvs_co_send(fd, response, (size_t)slength, 0);
@@ -201,6 +221,26 @@ int kvs_net_start(const char *ip, unsigned short port, msg_handler handler) {
 		LOG_ERROR("net: create accept coroutine failed");
 		return -1;
 	}
+
+#if ENABLE_SLAVE
+	// 从节点: 多起一个增量接收协程, 持续收主节点转发的写命令
+	// 从节点启动时已由 kvs_slave_init 完成全量同步, master_fd 已建立
+	if (kvs_slave_is_enabled()) {
+		int master_fd = kvs_slave_get_master_fd();
+		if (master_fd >= 0) {
+			int *pmfd = (int *)malloc(sizeof(int));
+			if (pmfd) {
+				*pmfd = master_fd;
+				if (kvs_co_create(kvs_slave_incr_reader, pmfd) != 0) {
+					free(pmfd);
+					LOG_ERROR("slave: create incremental reader coroutine failed");
+				} else {
+					LOG_INFO("slave: incremental replication coroutine started");
+				}
+			}
+		}
+	}
+#endif
 
 	kvs_co_run();
 

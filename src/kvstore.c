@@ -52,6 +52,12 @@ int kvs_write_notify(const char *msg, int len) {
 	}
 #endif
 
+#if ENABLE_SLAVE
+	// 实时(增量)通道: 本阶段只做 tcp 基线 —— 进程内直接转发给所有从节点。
+	// (ebpf 模式在后续提交接入, 届时本分支会按 realtime_mode 分流)
+	kvs_slave_propagate(msg, len);
+#endif
+
 	return 0;
 }
 
