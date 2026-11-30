@@ -12,6 +12,9 @@
 #include <stddef.h>
 
 #include "kvs_mempool.h"
+#include "kvs_aof.h"
+#include "kvs_rdb.h"
+#include "kvs_disk.h"
 #include "kvs_config.h"
 #include "kvs_log.h"
 
@@ -211,6 +214,11 @@ void kvs_free(void *ptr);
 // 网络层收到一条完整消息后调用; 后续 AOF 回放也复用此函数
 // 半包判断见 kvs_resp.h 的 resp_message_length
 int kvs_protocol(char *msg, int length, char *response);
+
+// 数据变更通知点 —— 一条写命令已经执行成功、确定要落盘的时刻。
+// msg/len 就是原始 RESP 报文(与 AOF 落盘用的是同一份)。
+// 后续 eBPF 的 uprobe 会挂在这个函数上(必须是独立函数, uprobe 挂不到 if 分支里)。
+int kvs_write_notify(const char *msg, int len);
 
 
 

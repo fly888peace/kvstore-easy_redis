@@ -36,6 +36,27 @@ void kvs_free(void *ptr) {
 
 
 /*
+ * 数据变更通知点 —— 一条写命令已经执行成功、确定要落盘的时刻。
+ *
+ * 这里只承载增量持久化(AOF 追加); 后续主从实时同步也接在这里。
+ * 返回 0 成功, -1 参数非法
+ */
+int kvs_write_notify(const char *msg, int len) {
+
+	if (!msg || len <= 0) return -1;
+
+#if ENABLE_AOF
+	// 增量持久化: 与实时同步相互独立, 关 AOF 不影响同步通道
+	if (g_config.aof_enabled) {
+		kvs_aof_append(msg, len);
+	}
+#endif
+
+	return 0;
+}
+
+
+/*
  * msg: request message (RESP2 multibulk)
  * length: length of request message
  * response: need to send
@@ -202,8 +223,8 @@ void dest_kvengine(void) {
 /*
  * 启动流程(main):
  *   1. 配置解析: 默认值 -> 配置文件(-c 指定或自动找 ./kvstore.conf) -> 命令行覆盖
- *   2. 内存池初始化
- *   3. 引擎创建
+ *   2. 内存池/磁盘层(io_uring)初始化
+ *   3. 引擎创建 + 按配置加载 RDB(全量)/AOF(增量)
  *   4. 协程网络层启动(事件循环, 阻塞直到退出)
  *
  * 用法:
@@ -268,6 +289,10 @@ int main(int argc, char *argv[]) {
 	kvs_mem_init();
 #endif
 
+	// 磁盘 IO 层: AOF/RDB 落盘统一走 io_uring
+	// 初始化失败直接退出——io_uring 不可用时持久化无从谈起(硬依赖, 不降级)
+	if (kvs_disk_init() != 0) return -1;
+
 #if ENABLE_SLAVE
 	// 先标记角色, init_kvengine 里据此决定是否加载本机 rdb/aof
 	kvs_slave_set_enabled(is_slave);
@@ -306,6 +331,8 @@ int main(int argc, char *argv[]) {
 #endif
 
 	dest_kvengine();
+
+	kvs_disk_exit();   // 收尾 io_uring(在 mempool 销毁前, 批量写缓冲可能还在用池)
 
 #if ENABLE_MEMPOOL
 	kvs_mem_destroy();
