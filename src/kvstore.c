@@ -36,9 +36,10 @@ void kvs_free(void *ptr) {
 
 
 /*
- * 数据变更通知点 —— 一条写命令已经执行成功、确定要落盘的时刻。
+ * 数据变更通知点 —— 一条写命令已经执行成功、确定要落盘/同步的时刻。
+ * eBPF 的 uprobe 就挂在这个函数上(见 kvstore.h 的注释: 为什么必须抽成函数)。
  *
- * 这里只承载增量持久化(AOF 追加); 后续主从实时同步也接在这里。
+ * 这里承载两件事: AOF 增量落盘 + 实时同步通道分流。
  * 返回 0 成功, -1 参数非法
  */
 int kvs_write_notify(const char *msg, int len) {
@@ -53,9 +54,15 @@ int kvs_write_notify(const char *msg, int len) {
 #endif
 
 #if ENABLE_SLAVE
-	// 实时(增量)通道: 本阶段只做 tcp 基线 —— 进程内直接转发给所有从节点。
-	// (ebpf 模式在后续提交接入, 届时本分支会按 realtime_mode 分流)
-	kvs_slave_propagate(msg, len);
+	// 实时(增量)通道分流:
+	//   tcp  = 进程内直接转发给所有从节点(已验证的基线路径)
+	//   ebpf = 本进程不转发。增量改由 eBPF uprobe 捕获本函数调用, 经 ringbuf
+	//          交给 agent 转发 —— 这才是"实时数据同步用 eBPF 实现"的那条路。
+	//          两边都发会导致同一条命令被同步两次(SET/HSET 幂等所以不报错,
+	//          但 eBPF 通道的捕获计数会与真实变更数对不上, 排障时严重误导)。
+	if (g_config.realtime_mode != KVS_RT_EBPF) {
+		kvs_slave_propagate(msg, len);
+	}
 #endif
 
 	return 0;
@@ -231,7 +238,8 @@ void dest_kvengine(void) {
  *   1. 配置解析: 默认值 -> 配置文件(-c 指定或自动找 ./kvstore.conf) -> 命令行覆盖
  *   2. 内存池/磁盘层(io_uring)初始化
  *   3. 引擎创建 + 按配置加载 RDB(全量)/AOF(增量)
- *   4. 协程网络层启动(事件循环, 阻塞直到退出)
+ *   4. 从节点: 连主节点做全量同步
+ *   5. 协程网络层启动(事件循环, 阻塞直到退出)
  *
  * 用法:
  *   ./kvstore                          # 全默认(0.0.0.0:8000), 自动加载 ./kvstore.conf

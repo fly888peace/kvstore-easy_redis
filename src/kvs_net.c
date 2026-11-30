@@ -90,9 +90,25 @@ static void server_reader(void *arg) {
 				// 必须保持打开, 本协程只释放缓冲直接退出。
 				// !! 不能 close(fd) !! 否则 fd 号留在 slave_fds 里,
 				// 新客户端连接复用同一 fd 号后, propagate 把写命令回显给该客户端
-				// (曾实测: 写命令被当成响应发回了客户端)。
+				// (曾实测: test_10w insert 收到自己的 HSET 帧当响应)。
 				// 断开检测: propagate send 失败(EPIPE, remove 时 close) +
 				// slave fd 的 TCP keepalive(见 kvs_slave.c)兜住静默断连。
+				free(buf);
+				free(req);
+				free(response);
+				return;
+			}
+
+			// 从节点侧识别 eBPF agent: agent 是跑在主节点机器上的独立进程,
+			// 它转发实时变更时若走普通客户端通道, 写命令会被只读闸门拒绝。
+			// 握手后把 fd 交给 kvs_slave_handle_stream, 该连接上的命令视同
+			// "主节点同步来的"放行。同样必须在网络层识别(需要 fd)。
+			if (mlen == SYNC_STREAM_LEN &&
+				memcmp(req, SYNC_STREAM_MSG, SYNC_STREAM_LEN) == 0) {
+				// !! 关键: 握手后面很可能粘着若干条命令(agent 发完握手立刻发数据,
+				// 两次 send 常被合并成一次 recv)。这些字节必须带进同步流继续解析,
+				// 直接 free(buf) 丢掉会静默丢数据(实测丢 5 条)。
+				kvs_slave_handle_stream(fd, buf + mlen, used - mlen);
 				free(buf);
 				free(req);
 				free(response);

@@ -597,6 +597,29 @@ int kvs_slave_init(const char *master_ip, int master_port, int *master_fd) {
 	return 0;
 }
 
+// eBPF agent 同步流: 持续收 agent 转发过来的实时变更并执行。
+//
+// 为什么必须单独开一条连接通道:
+//   agent 是独立进程, 从节点不知道它是"自己人"。若走普通客户端通道,
+//   它发来的写命令会被只读闸门拒掉(-ERR READONLY)。所以 agent 连上后先发
+//   SYNC_STREAM_MSG 握手, 网络层据此把 fd 交给这里, 之后该连接上的命令
+//   都当作"主节点同步来的"放行。
+//
+// 复用 kvs_slave_recv_loop: 半包/粘包、executing 闸门、法医统计全部沿用,
+// 与主节点增量转发是同一套语义 —— 只是数据来源换了。
+void kvs_slave_handle_stream(int fd, const char *init, int init_len) {
+	LOG_INFO("slave: ebpf agent stream attached fd=%d (carry %d pending bytes)",
+		fd, init_len);
+
+	// full_mode=0: 没有 SYNC_DONE 结束标记, 一直收到连接断开为止。
+	// init/init_len: 握手同批收到的后续命令(不能丢, 见 recv_loop 注释)
+	kvs_slave_recv_loop(fd, 0, init, init_len);
+
+	LOG_INFO("slave: ebpf agent stream closed fd=%d", fd);
+	kvs_co_close(fd);
+}
+
+
 void kvs_slave_incr_reader(void *arg) {
 	int fd = *(int *)arg;
 	free(arg);   // 参数是堆分配的 (kvs_net_start 里 malloc), 用完即释放

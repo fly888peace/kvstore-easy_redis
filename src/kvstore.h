@@ -34,17 +34,16 @@
 
 typedef int (*msg_handler)(char *msg, int length, char *response);
 
-
-// 网络层唯一入口: 1:1 协程模型(收发循环 + 粘包/半包处理见 kvs_net.c,
-// 协程调度与协程版 socket 封装见 kvs_coro.c)
-// ip: 监听地址("0.0.0.0" = 所有网卡, 来自配置文件 g_config.ip)
-extern int kvs_net_start(const char *ip, unsigned short port, msg_handler handler);
-
 // 遍历回调: 引擎遍历到每个 (key, value) 时调用一次
 // arg: 上层传入的上下文(如 rewrite 的 fd + 命令前缀), 回调里据此决定写什么
 // 用途: AOF rewrite / RDB dump 共用, 引擎只管遍历, 上层只管写
 typedef void (*kvs_foreach_cb)(const char *key, const char *value, void *arg);
 
+
+// 网络层唯一入口: 1:1 协程模型(收发循环 + 粘包/半包处理见 kvs_net.c,
+// 协程调度与协程版 socket 封装见 kvs_coro.c)
+// ip: 监听地址("0.0.0.0" = 所有网卡, 来自配置文件 g_config.ip)
+extern int kvs_net_start(const char *ip, unsigned short port, msg_handler handler);
 
 
 
@@ -213,17 +212,22 @@ void kvs_free(void *ptr);
 
 // 协议处理: 解析 RESP 报文并路由到对应存储引擎, 响应写入 response
 // 返回 response 长度, -1 表示错误
-// 网络层收到一条完整消息后调用; 后续 AOF 回放也复用此函数
+// 网络层收到一条完整消息后调用; AOF 回放也复用此函数
 // 半包判断见 kvs_resp.h 的 resp_message_length
 int kvs_protocol(char *msg, int length, char *response);
 
-// 数据变更通知点 —— 一条写命令已经执行成功、确定要落盘的时刻。
-// msg/len 就是原始 RESP 报文(与 AOF 落盘用的是同一份)。
-// 后续 eBPF 的 uprobe 会挂在这个函数上(必须是独立函数, uprobe 挂不到 if 分支里)。
+// 数据变更通知点 —— eBPF uprobe 的挂载目标
+//
+// 语义: 进这个函数 = 一条写命令已经执行成功、确定要落盘/同步。
+//   msg/len 就是原始 RESP 报文(与 AOF 落盘、主从转发用的是同一份)。
+//
+// 为什么必须是独立函数而不是 kvs_protocol 里的一个 if 分支:
+//   uprobe 只能挂在"函数边界", 挂不到分支内部。抽出后, 函数名本身就是
+//   "数据变更通知点", eBPF 侧无需猜测语义, 答辩时一指就明白。
+//
+// 挂载前提(三者缺一不可):
+//   1. 非 static(外部可见)  2. 二进制不 strip  3. 不开 LTO(否则被内联掉)
 int kvs_write_notify(const char *msg, int len);
-
-
-
 
 
 
