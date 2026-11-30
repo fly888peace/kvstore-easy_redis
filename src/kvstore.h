@@ -200,6 +200,13 @@ void *kvs_malloc(size_t size);
 void kvs_free(void *ptr);
 
 
+// 协议处理: 解析 RESP 报文并路由到对应存储引擎, 响应写入 response
+// 返回 response 长度, -1 表示错误
+// 网络层收到一条完整消息后调用; 后续 AOF 回放也复用此函数
+// 半包判断见 kvs_resp.h 的 resp_message_length
+int kvs_protocol(char *msg, int length, char *response);
+
+
 
 
 
