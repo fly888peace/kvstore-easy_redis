@@ -1,0 +1,40 @@
+# 编译产物
+*.o
+*.d
+kvstore
+kvstore_nomem
+kvstore_jemalloc
+test_function
+test_bench
+test_10w
+test_hiredis
+test_rdb
+test_aof
+test_slave
+test_mem
+test_rdma
+test_ebpf
+
+# eBPF 构建产物(bpf/ 下只提交 Makefile 与三份源码)
+bpf/.output/
+bpf/kvwrite
+
+# 运行时数据文件(不属于源码)
+*.aof
+*.rdb
+*.tmp
+mem_report*.html
+
+# core dump
+core
+core.*
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
