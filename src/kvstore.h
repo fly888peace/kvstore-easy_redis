@@ -29,6 +29,12 @@
 
 typedef int (*msg_handler)(char *msg, int length, char *response);
 
+
+// 网络层唯一入口: 1:1 协程模型(收发循环 + 粘包/半包处理见 kvs_net.c,
+// 协程调度与协程版 socket 封装见 kvs_coro.c)
+// ip: 监听地址("0.0.0.0" = 所有网卡, 来自配置文件 g_config.ip)
+extern int kvs_net_start(const char *ip, unsigned short port, msg_handler handler);
+
 // 遍历回调: 引擎遍历到每个 (key, value) 时调用一次
 // arg: 上层传入的上下文(如 rewrite 的 fd + 命令前缀), 回调里据此决定写什么
 // 用途: AOF rewrite / RDB dump 共用, 引擎只管遍历, 上层只管写
